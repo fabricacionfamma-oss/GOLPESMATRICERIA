@@ -1,6 +1,6 @@
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import tempfile
 import os
 import io
@@ -108,13 +108,33 @@ def get_best_match_hybrid(pieza_raw, operacion_raw, cat_matrices):
             
     return best_cand
 
-# MATCHING 100% EXACTO (Para SQL_KEY)
+# ESTA ES LA FUNCIÓN CORREGIDA
 def get_best_match_sql(texto, lista_candidatos):
     if pd.isna(texto) or not str(texto).strip(): return ""
     val = clean_str(texto)
+    
     for cand in lista_candidatos:
-        if clean_str(cand) == val: 
-            return cand
+        if clean_str(cand) == val: return cand
+        
+    valid_candidates = []
+    for cand in lista_candidatos:
+        c_clean = clean_str(cand)
+        # Cambio: Convertir 'cand' a string antes de usar len() para evitar errores con float
+        if len(str(cand)) > 6 and (c_clean in val or val in c_clean):
+            if "OP" in val and "OP" not in c_clean:
+                continue
+            valid_candidates.append(cand)
+
+    if valid_candidates:
+        # Cambio: Usar una función lambda para convertir a string durante el ordenamiento
+        valid_candidates.sort(key=lambda x: len(str(x)), reverse=True)
+        return valid_candidates[0]
+        
+    matches = difflib.get_close_matches(val, [clean_str(c) for c in lista_candidatos], n=1, cutoff=0.82)
+    if matches: 
+        for cand in lista_candidatos:
+            if clean_str(cand) == matches[0]: return cand
+            
     return texto
 
 @st.cache_data(ttl=60)
@@ -124,11 +144,10 @@ def load_all_sources():
         df_cat.columns = [str(c).strip().upper() for c in df_cat.columns]
         
         col_matriz = next((c for c in df_cat.columns if c == 'MATRIZ'), None)
-        # Apuntamos unicamente al Producto 1
-        col_prod1 = next((c for c in df_cat.columns if c in ['PRODUCTO 1', 'PRODUCTO', 'CODIGO']), None)
+        col_prod = next((c for c in df_cat.columns if c in ['PRODUCTO 1', 'PRODUCTO', 'CODIGO']), None)
         col_tipo = next((c for c in df_cat.columns if c == 'TIPO'), None)
         col_op = next((c for c in df_cat.columns if c == 'OP'), None)
-        col_golpes = next((c for c in df_cat.columns if c == 'GOLPES'), None)
+        col_golpes = next((c for c in df_cat.columns if c == 'GOLPES'), None) # Nuevo mapeo de columna
 
         if not col_matriz:
             st.error("❌ No se encontró la columna 'MATRIZ' en el Catálogo.")
@@ -136,10 +155,12 @@ def load_all_sources():
 
         df_cat = df_cat.dropna(subset=[col_matriz])
         df_cat['FORM_KEY'] = df_cat[col_matriz].astype(str).str.strip()
-        df_cat['SQL_KEY'] = df_cat[col_prod1].astype(str).str.strip() if col_prod1 else df_cat['FORM_KEY']
+        df_cat['SQL_KEY'] = df_cat[col_prod].astype(str).str.strip() if col_prod else df_cat['FORM_KEY']
         df_cat['OP_MOSTRAR'] = df_cat[col_op].fillna('-').astype(str) if col_op else '-'
         df_cat['PIEZA_MOSTRAR'] = df_cat[col_matriz].fillna('-').astype(str)
         df_cat['TIPO_MOSTRAR'] = df_cat[col_tipo].fillna('-').astype(str) if col_tipo else '-'
+        
+        # Extraer el límite numérico del catálogo (por defecto 30000 si está vacío o no existe)
         df_cat['LIMITE_GOLPES'] = pd.to_numeric(df_cat[col_golpes], errors='coerce').fillna(30000).astype(int) if col_golpes else 30000
 
         lista_forms_keys = df_cat['FORM_KEY'].unique().tolist()
@@ -218,31 +239,14 @@ def load_all_sources():
 
     try:
         conn = st.connection("wii_bi", type="sql")
-        
-        # CONSULTA SQL DEFINITIVA
-        # Se filtra 'ProductionOrderId IS NOT NULL' para evitar la fila resumen que duplica la producción
         q = """
-        SELECT pr.PIEZA, p.FECHA, c.MAQUINA, SUM(p.GOLPES) as GOLPES 
-        FROM (
-            SELECT ProductId, CellId, CAST(Date AS DATE) as FECHA, SUM(Good + Rework) as GOLPES
-            FROM PROD_D_01
-            WHERE Date >= '2025-01-01' 
-              AND ProductionOrderId IS NOT NULL 
-            GROUP BY ProductId, CellId, CAST(Date AS DATE)
-        ) p
-        JOIN (
-            SELECT ProductId, MAX(Code) as PIEZA 
-            FROM PRODUCT 
-            GROUP BY ProductId
-        ) pr ON p.ProductId = pr.ProductId
-        JOIN (
-            SELECT CellId, MAX(Name) as MAQUINA 
-            FROM CELL 
-            GROUP BY CellId
-        ) c ON p.CellId = c.CellId
-        GROUP BY pr.PIEZA, p.FECHA, c.MAQUINA
+        SELECT pr.Code as PIEZA, CAST(p.Date as DATE) as FECHA, c.Name as MAQUINA, SUM(p.Good + p.Rework) as GOLPES 
+        FROM PROD_D_01 p 
+        JOIN PRODUCT pr ON p.ProductId = pr.ProductId 
+        JOIN CELL c ON p.CellId = c.CellId
+        WHERE p.Date >= '2025-01-01' 
+        GROUP BY pr.Code, CAST(p.Date as DATE), c.Name
         """
-        
         df_sql = conn.query(q)
         df_sql = df_sql[df_sql['MAQUINA'].isin(MAQUINAS_ESTAMPADO)]
         df_sql = df_sql.groupby(['PIEZA', 'FECHA'])['GOLPES'].sum().reset_index()
@@ -278,6 +282,7 @@ def procesar_datos(df_cat, df_sql, df_forms):
         op_mostrar = str(row.get('OP_MOSTRAR', '-')).strip()
         if op_mostrar in ['NAN', 'NONE', '']: op_mostrar = '-'
 
+        # Nueva lógica: Obtiene el límite directamente de la base de datos de matrices
         limite = int(row.get('LIMITE_GOLPES', 30000))
         tipo_impreso = tipo_matriz if tipo_matriz not in ['NAN', 'NONE', ''] else '-'
 
@@ -315,6 +320,7 @@ def procesar_datos(df_cat, df_sql, df_forms):
             'COLOR': color
         })
 
+    # ---> INICIO DEL CÓDIGO NUEVO PARA ORDENAR <---
     df_resultados = pd.DataFrame(res_semaforo)
     
     if not df_resultados.empty:
@@ -327,6 +333,7 @@ def procesar_datos(df_cat, df_sql, df_forms):
         ).drop(columns=['Prioridad_Color'])
         
     return df_resultados
+    # ---> FIN DEL CÓDIGO NUEVO PARA ORDENAR <---
 
 # ==========================================
 # 5. GENERACIÓN DEL PDF Y EXCEL
@@ -336,7 +343,7 @@ class PDFGolpes(FPDF):
         self.set_font("Arial", 'B', 15); self.set_text_color(31, 73, 125)
         self.cell(0, 10, "Resumen de Golpes", border=0, ln=True, align='C')
         self.set_font("Arial", 'I', 9); self.set_text_color(100, 100, 100)
-        hora_arg = datetime.now(timezone.utc) - timedelta(hours=3)
+        hora_arg = datetime.utcnow() - timedelta(hours=3)
         self.cell(0, 5, f"Calculo generado el: {hora_arg.strftime('%d/%m/%Y %H:%M')}", border=0, ln=True, align='C'); self.ln(3)
         
     def footer(self):
@@ -347,7 +354,7 @@ class PDFResumen(FPDF):
         self.set_font("Arial", 'B', 15); self.set_text_color(31, 73, 125)
         self.cell(0, 10, "Estado de los Mantenimientos de Matrices Fumiscor", border=0, ln=True, align='C')
         self.set_font("Arial", 'I', 9); self.set_text_color(100, 100, 100)
-        hora_arg = datetime.now(timezone.utc) - timedelta(hours=3)
+        hora_arg = datetime.utcnow() - timedelta(hours=3)
         self.cell(0, 5, f"Generado el: {hora_arg.strftime('%d/%m/%Y %H:%M')}", border=0, ln=True, align='C'); self.ln(3)
         
     def footer(self):
@@ -360,7 +367,7 @@ class PDFHistorial(FPDF):
         self.cell(0, 10, "Historial Especifico de Mantenimientos", border=0, ln=True, align='C')
         self.set_font("Arial", 'I', 9)
         self.set_text_color(100, 100, 100)
-        hora_arg = datetime.now(timezone.utc) - timedelta(hours=3)
+        hora_arg = datetime.utcnow() - timedelta(hours=3)
         self.cell(0, 5, f"Generado el: {hora_arg.strftime('%d/%m/%Y %H:%M')}", border=0, ln=True, align='C')
         self.ln(5)
 
@@ -453,10 +460,10 @@ def build_pdf_resumen(df_resultados):
         fig_cli.update_layout(title_text="Desglose por Cliente", title_x=0.5, showlegend=True, legend=dict(orientation="h", yanchor="bottom", y=-0.25, xanchor="center", x=0.5), margin=dict(t=40, b=40, l=10, r=10), height=300, width=700)
         
         with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_gen:
-            fig_gen.write_image(tmp_gen.name); pdf.image(tmp_gen.name, x=15, y=y_charts, w=70); os.remove(tmp_gen.name)
+            fig_gen.write_image(tmp_gen.name, engine="kaleido"); pdf.image(tmp_gen.name, x=15, y=y_charts, w=70); os.remove(tmp_gen.name)
             
         with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_cli:
-            fig_cli.write_image(tmp_cli.name); pdf.image(tmp_cli.name, x=90, y=y_charts, w=190); os.remove(tmp_cli.name)
+            fig_cli.write_image(tmp_cli.name, engine="kaleido"); pdf.image(tmp_cli.name, x=90, y=y_charts, w=190); os.remove(tmp_cli.name)
     
     buf = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     pdf.output(buf.name)
@@ -544,7 +551,7 @@ if not df_cat.empty:
         st.dataframe(df_res[['CLIENTE', 'PIEZA', 'OP', 'TIPO', 'ULT_PREV', 'ULT_CORR', 'GOLPES', 'ESTADO']].style.apply(lambda x: ['background-color: lightcoral' if v == 'ROJO' else 'background-color: lightgoldenrodyellow' if v == 'AMARILLO' else 'background-color: lightgreen' for v in x], subset=['ESTADO']))
 
         col_desc1, col_desc2, col_desc3 = st.columns(3)
-        fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
+        fecha_str = (datetime.utcnow() - timedelta(hours=3)).strftime('%d%m%Y')
         
         with col_desc1:
             pdf_main_data = build_pdf_main(df_res)
@@ -643,7 +650,7 @@ if not df_cat.empty:
                 pdf_hist_data = build_pdf_historial(matriz_seleccionada, df_a_exportar)
                 
                 nombre_seguro = "".join(c for c in s_key if c.isalnum() or c in ('-', '_')).strip()
-                fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
+                fecha_str = (datetime.utcnow() - timedelta(hours=3)).strftime('%d%m%Y')
                 
                 st.download_button(
                     label="📥 Exportar Historial Seleccionado a PDF",
