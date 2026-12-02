@@ -136,16 +136,6 @@ def get_best_match_sql(texto, lista_candidatos):
 
 @st.cache_data(ttl=60)
 def load_all_sources():
-    sql_diag = {
-        "ok": False,
-        "filas_crudas": 0,
-        "filas_filtradas": 0,
-        "fecha_min": None,
-        "fecha_max": None,
-        "maquinas_sql": [],
-        "error": None
-    }
-    
     try:
         df_cat = pd.read_csv(URL_CATALOGO).dropna(how='all')
         df_cat.columns = [str(c).strip().upper() for c in df_cat.columns]
@@ -158,7 +148,7 @@ def load_all_sources():
 
         if not col_matriz:
             st.error("❌ No se encontró la columna 'MATRIZ' en el Catálogo.")
-            return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), sql_diag
+            return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
         df_cat = df_cat.dropna(subset=[col_matriz])
         df_cat['FORM_KEY'] = df_cat[col_matriz].astype(str).str.strip()
@@ -173,7 +163,7 @@ def load_all_sources():
             
     except Exception as e:
         st.error(f"Error cargando Catálogo: {e}")
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), sql_diag
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
     def fetch_forms(url, tipo_mant):
         try:
@@ -253,30 +243,21 @@ def load_all_sources():
         GROUP BY pr.Code, CAST(p.Date as DATE), c.Name
         """
         df_sql = conn.query(q, ttl=0)
-        sql_diag["filas_crudas"] = len(df_sql)
-        sql_diag["maquinas_sql"] = sorted(df_sql['MAQUINA'].dropna().astype(str).unique().tolist())
-        
         df_sql['MAQUINA'] = df_sql['MAQUINA'].astype(str).str.strip().str.upper()
         maquinas_clean = [m.strip().upper() for m in MAQUINAS_ESTAMPADO]
         df_sql = df_sql[df_sql['MAQUINA'].isin(maquinas_clean)]
-        sql_diag["filas_filtradas"] = len(df_sql)
         
         df_sql = df_sql.groupby(['PIEZA', 'FECHA'])['GOLPES'].sum().reset_index()
         df_sql['FECHA'] = pd.to_datetime(df_sql['FECHA'], errors='coerce')
         df_sql['GOLPES'] = pd.to_numeric(df_sql['GOLPES'], errors='coerce').fillna(0)
         
-        if not df_sql.empty:
-            sql_diag["fecha_min"] = df_sql['FECHA'].min().strftime('%d/%m/%Y')
-            sql_diag["fecha_max"] = df_sql['FECHA'].max().strftime('%d/%m/%Y')
-        
         mapeo_piezas = {p: get_best_match_sql(p, lista_sql_keys) for p in df_sql['PIEZA'].unique()}
         df_sql['SQL_KEY'] = df_sql['PIEZA'].map(mapeo_piezas)
-        sql_diag["ok"] = True
     except Exception as e: 
-        sql_diag["error"] = str(e)
+        st.error(f"Error SQL: {e}")
         df_sql = pd.DataFrame()
 
-    return df_cat, df_sql, df_forms_all, sql_diag
+    return df_cat, df_sql, df_forms_all
 
 # ==========================================
 # 4. LÓGICA DE PROCESAMIENTO
@@ -542,14 +523,7 @@ if st.button("🔄 Sincronizar Bases de Datos", use_container_width=True):
     st.cache_data.clear(); st.rerun()
 
 with st.spinner("Conectando y procesando..."):
-    df_cat, df_sql, df_forms, sql_diag = load_all_sources()
-
-with st.expander("🔌 Estado de Conexión SQL (wii_bi)", expanded=(not sql_diag["ok"] or sql_diag["filas_filtradas"] == 0)):
-    if sql_diag["ok"]:
-        st.success(f"Conexión OK — Filas crudas: **{sql_diag['filas_crudas']:,}** | Filas estampado: **{sql_diag['filas_filtradas']:,}** | Rango: **{sql_diag['fecha_min']}** a **{sql_diag['fecha_max']}**")
-        st.write("**Máquinas encontradas en SQL:**", sql_diag.get("maquinas_sql", []))
-    else:
-        st.error(f"❌ Fallo de conexión SQL: {sql_diag['error']}")
+    df_cat, df_sql, df_forms = load_all_sources()
 
 if not df_cat.empty:
     if st.button("⚙️ Procesar Datos de Matrices y Generar Informes", use_container_width=True, type="primary"):
