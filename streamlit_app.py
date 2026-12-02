@@ -1,6 +1,6 @@
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import tempfile
 import os
 import io
@@ -74,7 +74,7 @@ def get_best_match_hybrid(pieza_raw, operacion_raw, cat_matrices):
     for m in cat_matrices:
         if clean_str(m) == p_clean: return m
             
-    candidates = [m for m in cat_matrices if (p_clean in clean_str(m) or clean_str(m) in p_clean) and len(p_clean)>6]
+    candidates = [m for m in cat_matrices if (p_clean in clean_str(m) or clean_str(m) in p_clean) and len(p_clean) > 6]
     
     if not candidates:
         matches = difflib.get_close_matches(p_clean, [clean_str(m) for m in cat_matrices], n=5, cutoff=0.75)
@@ -108,7 +108,6 @@ def get_best_match_hybrid(pieza_raw, operacion_raw, cat_matrices):
             
     return best_cand
 
-# ESTA ES LA FUNCIÓN CORREGIDA
 def get_best_match_sql(texto, lista_candidatos):
     if pd.isna(texto) or not str(texto).strip(): return ""
     val = clean_str(texto)
@@ -119,14 +118,12 @@ def get_best_match_sql(texto, lista_candidatos):
     valid_candidates = []
     for cand in lista_candidatos:
         c_clean = clean_str(cand)
-        # Cambio: Convertir 'cand' a string antes de usar len() para evitar errores con float
         if len(str(cand)) > 6 and (c_clean in val or val in c_clean):
             if "OP" in val and "OP" not in c_clean:
                 continue
             valid_candidates.append(cand)
 
     if valid_candidates:
-        # Cambio: Usar una función lambda para convertir a string durante el ordenamiento
         valid_candidates.sort(key=lambda x: len(str(x)), reverse=True)
         return valid_candidates[0]
         
@@ -139,6 +136,8 @@ def get_best_match_sql(texto, lista_candidatos):
 
 @st.cache_data(ttl=60)
 def load_all_sources():
+    sql_diag = {"ok": False, "filas_crudas": 0, "filas_filtradas": 0, "fecha_min": None, "fecha_max": None, "error": None}
+    
     try:
         df_cat = pd.read_csv(URL_CATALOGO).dropna(how='all')
         df_cat.columns = [str(c).strip().upper() for c in df_cat.columns]
@@ -147,11 +146,11 @@ def load_all_sources():
         col_prod = next((c for c in df_cat.columns if c in ['PRODUCTO 1', 'PRODUCTO', 'CODIGO']), None)
         col_tipo = next((c for c in df_cat.columns if c == 'TIPO'), None)
         col_op = next((c for c in df_cat.columns if c == 'OP'), None)
-        col_golpes = next((c for c in df_cat.columns if c == 'GOLPES'), None) # Nuevo mapeo de columna
+        col_golpes = next((c for c in df_cat.columns if c == 'GOLPES'), None)
 
         if not col_matriz:
             st.error("❌ No se encontró la columna 'MATRIZ' en el Catálogo.")
-            return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+            return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), sql_diag
 
         df_cat = df_cat.dropna(subset=[col_matriz])
         df_cat['FORM_KEY'] = df_cat[col_matriz].astype(str).str.strip()
@@ -159,8 +158,6 @@ def load_all_sources():
         df_cat['OP_MOSTRAR'] = df_cat[col_op].fillna('-').astype(str) if col_op else '-'
         df_cat['PIEZA_MOSTRAR'] = df_cat[col_matriz].fillna('-').astype(str)
         df_cat['TIPO_MOSTRAR'] = df_cat[col_tipo].fillna('-').astype(str) if col_tipo else '-'
-        
-        # Extraer el límite numérico del catálogo (por defecto 30000 si está vacío o no existe)
         df_cat['LIMITE_GOLPES'] = pd.to_numeric(df_cat[col_golpes], errors='coerce').fillna(30000).astype(int) if col_golpes else 30000
 
         lista_forms_keys = df_cat['FORM_KEY'].unique().tolist()
@@ -168,7 +165,7 @@ def load_all_sources():
             
     except Exception as e:
         st.error(f"Error cargando Catálogo: {e}")
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), sql_diag
 
     def fetch_forms(url, tipo_mant):
         try:
@@ -247,18 +244,30 @@ def load_all_sources():
         WHERE p.Date >= '2025-01-01' 
         GROUP BY pr.Code, CAST(p.Date as DATE), c.Name
         """
-        df_sql = conn.query(q)
-        df_sql = df_sql[df_sql['MAQUINA'].isin(MAQUINAS_ESTAMPADO)]
+        df_sql = conn.query(q, ttl=0)
+        sql_diag["filas_crudas"] = len(df_sql)
+        
+        df_sql['MAQUINA'] = df_sql['MAQUINA'].astype(str).str.strip().str.upper()
+        maquinas_clean = [m.strip().upper() for m in MAQUINAS_ESTAMPADO]
+        df_sql = df_sql[df_sql['MAQUINA'].isin(maquinas_clean)]
+        sql_diag["filas_filtradas"] = len(df_sql)
+        
         df_sql = df_sql.groupby(['PIEZA', 'FECHA'])['GOLPES'].sum().reset_index()
         df_sql['FECHA'] = pd.to_datetime(df_sql['FECHA'], errors='coerce')
         df_sql['GOLPES'] = pd.to_numeric(df_sql['GOLPES'], errors='coerce').fillna(0)
         
+        if not df_sql.empty:
+            sql_diag["fecha_min"] = df_sql['FECHA'].min().strftime('%d/%m/%Y')
+            sql_diag["fecha_max"] = df_sql['FECHA'].max().strftime('%d/%m/%Y')
+        
         mapeo_piezas = {p: get_best_match_sql(p, lista_sql_keys) for p in df_sql['PIEZA'].unique()}
         df_sql['SQL_KEY'] = df_sql['PIEZA'].map(mapeo_piezas)
+        sql_diag["ok"] = True
     except Exception as e: 
-        st.error(f"Error SQL: {e}"); df_sql = pd.DataFrame()
+        sql_diag["error"] = str(e)
+        df_sql = pd.DataFrame()
 
-    return df_cat, df_sql, df_forms_all
+    return df_cat, df_sql, df_forms_all, sql_diag
 
 # ==========================================
 # 4. LÓGICA DE PROCESAMIENTO
@@ -282,7 +291,6 @@ def procesar_datos(df_cat, df_sql, df_forms):
         op_mostrar = str(row.get('OP_MOSTRAR', '-')).strip()
         if op_mostrar in ['NAN', 'NONE', '']: op_mostrar = '-'
 
-        # Nueva lógica: Obtiene el límite directamente de la base de datos de matrices
         limite = int(row.get('LIMITE_GOLPES', 30000))
         tipo_impreso = tipo_matriz if tipo_matriz not in ['NAN', 'NONE', ''] else '-'
 
@@ -304,7 +312,7 @@ def procesar_datos(df_cat, df_sql, df_forms):
         prod = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] >= fecha_inicio_calculo)] if not df_sql.empty else pd.DataFrame()
         g_total = int(prod['GOLPES'].sum()) if not prod.empty else 0
 
-        color = "ROJO" if g_total >= limite else "AMARILLO" if g_total >= (limite*0.8) else "VERDE"
+        color = "ROJO" if g_total >= limite else "AMARILLO" if g_total >= (limite * 0.8) else "VERDE"
         estado = "MANT. REQUERIDO" if color == "ROJO" else "ALERTA PREVENTIVO" if color == "AMARILLO" else "OK"
         
         res_semaforo.append({
@@ -320,7 +328,6 @@ def procesar_datos(df_cat, df_sql, df_forms):
             'COLOR': color
         })
 
-    # ---> INICIO DEL CÓDIGO NUEVO PARA ORDENAR <---
     df_resultados = pd.DataFrame(res_semaforo)
     
     if not df_resultados.empty:
@@ -333,7 +340,6 @@ def procesar_datos(df_cat, df_sql, df_forms):
         ).drop(columns=['Prioridad_Color'])
         
     return df_resultados
-    # ---> FIN DEL CÓDIGO NUEVO PARA ORDENAR <---
 
 # ==========================================
 # 5. GENERACIÓN DEL PDF Y EXCEL
@@ -343,7 +349,7 @@ class PDFGolpes(FPDF):
         self.set_font("Arial", 'B', 15); self.set_text_color(31, 73, 125)
         self.cell(0, 10, "Resumen de Golpes", border=0, ln=True, align='C')
         self.set_font("Arial", 'I', 9); self.set_text_color(100, 100, 100)
-        hora_arg = datetime.utcnow() - timedelta(hours=3)
+        hora_arg = datetime.now(timezone.utc) - timedelta(hours=3)
         self.cell(0, 5, f"Calculo generado el: {hora_arg.strftime('%d/%m/%Y %H:%M')}", border=0, ln=True, align='C'); self.ln(3)
         
     def footer(self):
@@ -354,7 +360,7 @@ class PDFResumen(FPDF):
         self.set_font("Arial", 'B', 15); self.set_text_color(31, 73, 125)
         self.cell(0, 10, "Estado de los Mantenimientos de Matrices Fumiscor", border=0, ln=True, align='C')
         self.set_font("Arial", 'I', 9); self.set_text_color(100, 100, 100)
-        hora_arg = datetime.utcnow() - timedelta(hours=3)
+        hora_arg = datetime.now(timezone.utc) - timedelta(hours=3)
         self.cell(0, 5, f"Generado el: {hora_arg.strftime('%d/%m/%Y %H:%M')}", border=0, ln=True, align='C'); self.ln(3)
         
     def footer(self):
@@ -367,7 +373,7 @@ class PDFHistorial(FPDF):
         self.cell(0, 10, "Historial Especifico de Mantenimientos", border=0, ln=True, align='C')
         self.set_font("Arial", 'I', 9)
         self.set_text_color(100, 100, 100)
-        hora_arg = datetime.utcnow() - timedelta(hours=3)
+        hora_arg = datetime.now(timezone.utc) - timedelta(hours=3)
         self.cell(0, 5, f"Generado el: {hora_arg.strftime('%d/%m/%Y %H:%M')}", border=0, ln=True, align='C')
         self.ln(5)
 
@@ -482,7 +488,6 @@ def build_pdf_historial(matriz_nombre, df_hist):
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
 
-    # Info de la matriz
     pdf.set_font("Arial", 'B', 10)
     pdf.set_text_color(0, 0, 0)
     
@@ -490,7 +495,6 @@ def build_pdf_historial(matriz_nombre, df_hist):
     pdf.cell(0, 10, f"Matriz / Operacion: {matriz_str}", ln=True, align='L')
     pdf.ln(2)
 
-    # Encabezado de la tabla
     pdf.set_font("Arial", 'B', 9)
     pdf.set_fill_color(31, 73, 125)
     pdf.set_text_color(255, 255, 255)
@@ -505,7 +509,6 @@ def build_pdf_historial(matriz_nombre, df_hist):
     pdf.cell(w_tipo, 8, "Tipo de Mantenimiento", 1, 0, 'C', fill=True)
     pdf.cell(w_golpes, 8, "Golpes (Desde ant.)", 1, 1, 'C', fill=True)
 
-    # Cuerpo de la tabla
     pdf.set_font("Arial", '', 9)
     pdf.set_text_color(0, 0, 0)
     for _, row in df_hist.iterrows():
@@ -530,7 +533,13 @@ if st.button("🔄 Sincronizar Bases de Datos", use_container_width=True):
     st.cache_data.clear(); st.rerun()
 
 with st.spinner("Conectando y procesando..."):
-    df_cat, df_sql, df_forms = load_all_sources()
+    df_cat, df_sql, df_forms, sql_diag = load_all_sources()
+
+with st.expander("🔌 Estado de Conexión SQL (wii_bi)", expanded=not sql_diag["ok"]):
+    if sql_diag["ok"]:
+        st.success(f"Conexión OK — Filas crudas: **{sql_diag['filas_crudas']:,}** | Filas estampado: **{sql_diag['filas_filtradas']:,}** | Rango: **{sql_diag['fecha_min']}** a **{sql_diag['fecha_max']}**")
+    else:
+        st.error(f"❌ Fallo de conexión SQL: {sql_diag['error']}")
 
 if not df_cat.empty:
     if st.button("⚙️ Procesar Datos de Matrices y Generar Informes", use_container_width=True, type="primary"):
@@ -551,7 +560,7 @@ if not df_cat.empty:
         st.dataframe(df_res[['CLIENTE', 'PIEZA', 'OP', 'TIPO', 'ULT_PREV', 'ULT_CORR', 'GOLPES', 'ESTADO']].style.apply(lambda x: ['background-color: lightcoral' if v == 'ROJO' else 'background-color: lightgoldenrodyellow' if v == 'AMARILLO' else 'background-color: lightgreen' for v in x], subset=['ESTADO']))
 
         col_desc1, col_desc2, col_desc3 = st.columns(3)
-        fecha_str = (datetime.utcnow() - timedelta(hours=3)).strftime('%d%m%Y')
+        fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
         
         with col_desc1:
             pdf_main_data = build_pdf_main(df_res)
@@ -650,7 +659,7 @@ if not df_cat.empty:
                 pdf_hist_data = build_pdf_historial(matriz_seleccionada, df_a_exportar)
                 
                 nombre_seguro = "".join(c for c in s_key if c.isalnum() or c in ('-', '_')).strip()
-                fecha_str = (datetime.utcnow() - timedelta(hours=3)).strftime('%d%m%Y')
+                fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
                 
                 st.download_button(
                     label="📥 Exportar Historial Seleccionado a PDF",
