@@ -136,7 +136,15 @@ def get_best_match_sql(texto, lista_candidatos):
 
 @st.cache_data(ttl=60)
 def load_all_sources():
-    sql_diag = {"ok": False, "filas_crudas": 0, "filas_filtradas": 0, "fecha_min": None, "fecha_max": None, "error": None}
+    sql_diag = {
+        "ok": False,
+        "filas_crudas": 0,
+        "filas_filtradas": 0,
+        "fecha_min": None,
+        "fecha_max": None,
+        "maquinas_sql": [],
+        "error": None
+    }
     
     try:
         df_cat = pd.read_csv(URL_CATALOGO).dropna(how='all')
@@ -246,6 +254,7 @@ def load_all_sources():
         """
         df_sql = conn.query(q, ttl=0)
         sql_diag["filas_crudas"] = len(df_sql)
+        sql_diag["maquinas_sql"] = sorted(df_sql['MAQUINA'].dropna().astype(str).unique().tolist())
         
         df_sql['MAQUINA'] = df_sql['MAQUINA'].astype(str).str.strip().str.upper()
         maquinas_clean = [m.strip().upper() for m in MAQUINAS_ESTAMPADO]
@@ -466,10 +475,10 @@ def build_pdf_resumen(df_resultados):
         fig_cli.update_layout(title_text="Desglose por Cliente", title_x=0.5, showlegend=True, legend=dict(orientation="h", yanchor="bottom", y=-0.25, xanchor="center", x=0.5), margin=dict(t=40, b=40, l=10, r=10), height=300, width=700)
         
         with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_gen:
-            fig_gen.write_image(tmp_gen.name, engine="kaleido"); pdf.image(tmp_gen.name, x=15, y=y_charts, w=70); os.remove(tmp_gen.name)
+            fig_gen.write_image(tmp_gen.name); pdf.image(tmp_gen.name, x=15, y=y_charts, w=70); os.remove(tmp_gen.name)
             
         with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_cli:
-            fig_cli.write_image(tmp_cli.name, engine="kaleido"); pdf.image(tmp_cli.name, x=90, y=y_charts, w=190); os.remove(tmp_cli.name)
+            fig_cli.write_image(tmp_cli.name); pdf.image(tmp_cli.name, x=90, y=y_charts, w=190); os.remove(tmp_cli.name)
     
     buf = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     pdf.output(buf.name)
@@ -535,9 +544,10 @@ if st.button("🔄 Sincronizar Bases de Datos", use_container_width=True):
 with st.spinner("Conectando y procesando..."):
     df_cat, df_sql, df_forms, sql_diag = load_all_sources()
 
-with st.expander("🔌 Estado de Conexión SQL (wii_bi)", expanded=not sql_diag["ok"]):
+with st.expander("🔌 Estado de Conexión SQL (wii_bi)", expanded=(not sql_diag["ok"] or sql_diag["filas_filtradas"] == 0)):
     if sql_diag["ok"]:
         st.success(f"Conexión OK — Filas crudas: **{sql_diag['filas_crudas']:,}** | Filas estampado: **{sql_diag['filas_filtradas']:,}** | Rango: **{sql_diag['fecha_min']}** a **{sql_diag['fecha_max']}**")
+        st.write("**Máquinas encontradas en SQL:**", sql_diag.get("maquinas_sql", []))
     else:
         st.error(f"❌ Fallo de conexión SQL: {sql_diag['error']}")
 
