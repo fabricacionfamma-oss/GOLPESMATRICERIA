@@ -281,7 +281,7 @@ def load_all_sources():
 # ==========================================
 def procesar_datos(df_cat, df_sql, df_forms):
     res_semaforo = []
-    fecha_corte_default = pd.to_datetime("2026-01-01")
+    fecha_inicio_anio = pd.to_datetime("2026-01-01")
 
     for _, row in df_cat.iterrows():
         f_key = row.get('FORM_KEY')
@@ -314,10 +314,15 @@ def procesar_datos(df_cat, df_sql, df_forms):
                     if pd.notna(mc): f_corr = mc
 
         fechas_validas = [f for f in [f_prev, f_corr] if pd.notna(f)]
-        fecha_inicio_calculo = max(fechas_validas) if fechas_validas else fecha_corte_default
+        fecha_inicio_calculo = max(fechas_validas) if fechas_validas else fecha_inicio_anio
 
+        # Golpes desde el último mantenimiento (para semáforo)
         prod = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] >= fecha_inicio_calculo)] if not df_sql.empty else pd.DataFrame()
         g_total = int(prod['GOLPES'].sum()) if not prod.empty else 0
+
+        # Golpes acumulados en todo 2026 (sin reinicio por mantenimiento)
+        prod_anio = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] >= fecha_inicio_anio)] if not df_sql.empty else pd.DataFrame()
+        g_anio = int(prod_anio['GOLPES'].sum()) if not prod_anio.empty else 0
 
         color = "ROJO" if g_total >= limite else "AMARILLO" if g_total >= (limite * 0.8) else "VERDE"
         estado = "MANT. REQUERIDO" if color == "ROJO" else "ALERTA PREVENTIVO" if color == "AMARILLO" else "OK"
@@ -329,7 +334,8 @@ def procesar_datos(df_cat, df_sql, df_forms):
             'TIPO': str(tipo_impreso).encode('latin-1', 'replace').decode('latin-1'),
             'ULT_PREV': f_prev.strftime('%d/%m/%Y') if pd.notna(f_prev) else "-",
             'ULT_CORR': f_corr.strftime('%d/%m/%Y') if pd.notna(f_corr) else "-",
-            'GOLPES': g_total, 
+            'GOLPES': g_total,
+            'GOLPES_2026': g_anio,
             'LIMITE': limite, 
             'ESTADO': estado, 
             'COLOR': color
@@ -392,17 +398,18 @@ class PDFHistorial(FPDF):
 def build_pdf_main(df_resultados):
     pdf = PDFGolpes(orientation='L', unit='mm', format='A4')
     pdf.add_page(); pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.set_font("Arial", 'B', 9); pdf.set_fill_color(31, 73, 125); pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Arial", 'B', 8.5); pdf.set_fill_color(31, 73, 125); pdf.set_text_color(255, 255, 255)
     
     pdf.cell(15, 8, "Cliente", 1, 0, 'C', fill=True)
-    pdf.cell(76, 8, "Pieza / Matriz", 1, 0, 'C', fill=True)
+    pdf.cell(64, 8, "Pieza / Matriz", 1, 0, 'C', fill=True)
     pdf.cell(10, 8, "OP", 1, 0, 'C', fill=True)
-    pdf.cell(28, 8, "Tipo Matriz", 1, 0, 'C', fill=True)
+    pdf.cell(24, 8, "Tipo Matriz", 1, 0, 'C', fill=True)
     pdf.cell(22, 8, "Ult. Prev.", 1, 0, 'C', fill=True)
     pdf.cell(22, 8, "Ult. Corr.", 1, 0, 'C', fill=True)
-    pdf.cell(26, 8, "Golpes Ac.", 1, 0, 'C', fill=True)
-    pdf.cell(26, 8, "Limite M.", 1, 0, 'C', fill=True)
-    pdf.cell(52, 8, "Estado / Accion", 1, 1, 'C', fill=True)
+    pdf.cell(24, 8, "Golpes Mant.", 1, 0, 'C', fill=True)
+    pdf.cell(24, 8, "Golpes 2026", 1, 0, 'C', fill=True)
+    pdf.cell(24, 8, "Limite M.", 1, 0, 'C', fill=True)
+    pdf.cell(48, 8, "Estado / Accion", 1, 1, 'C', fill=True)
     
     pdf.set_font("Arial", '', 8)
     for _, row in df_resultados.iterrows():
@@ -412,18 +419,19 @@ def build_pdf_main(df_resultados):
         
         pdf.set_text_color(0, 0, 0)
         pdf.cell(15, 7, str(row['CLIENTE'])[:10], 1, 0, 'C')
-        pdf.cell(76, 7, str(row['PIEZA'])[:65], 1, 0, 'L')
+        pdf.cell(64, 7, str(row['PIEZA'])[:55], 1, 0, 'L')
         pdf.cell(10, 7, str(row['OP'])[:8], 1, 0, 'C')
-        pdf.cell(28, 7, tipo_str[:15], 1, 0, 'C') 
+        pdf.cell(24, 7, tipo_str[:13], 1, 0, 'C') 
         pdf.cell(22, 7, str(row['ULT_PREV']), 1, 0, 'C')
         pdf.cell(22, 7, str(row['ULT_CORR']), 1, 0, 'C')
         
         pdf.set_fill_color(*bg); pdf.set_text_color(*txt); pdf.set_font("Arial", 'B', 8)
-        pdf.cell(26, 7, f"{row['GOLPES']:,}", 1, 0, 'C', fill=True)
+        pdf.cell(24, 7, f"{row['GOLPES']:,}", 1, 0, 'C', fill=True)
         pdf.set_text_color(0, 0, 0); pdf.set_font("Arial", '', 8)
-        pdf.cell(26, 7, f"{row['LIMITE']:,}", 1, 0, 'C')
+        pdf.cell(24, 7, f"{row['GOLPES_2026']:,}", 1, 0, 'C')
+        pdf.cell(24, 7, f"{row['LIMITE']:,}", 1, 0, 'C')
         pdf.set_fill_color(*bg); pdf.set_text_color(*txt); pdf.set_font("Arial", 'B', 8)
-        pdf.cell(52, 7, str(row['ESTADO']), 1, 1, 'C', fill=True)
+        pdf.cell(48, 7, str(row['ESTADO']), 1, 1, 'C', fill=True)
 
     buf = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     pdf.output(buf.name)
@@ -558,7 +566,18 @@ if not df_cat.empty:
         st.write("---")
         st.write(f"**Resumen de la corrida:** 🔴 {rojos} Criticas | 🟡 {amarillos} Alerta | 🟢 {verdes} OK")
         
-        st.dataframe(df_res[['CLIENTE', 'PIEZA', 'OP', 'TIPO', 'ULT_PREV', 'ULT_CORR', 'GOLPES', 'ESTADO']].style.apply(lambda x: ['background-color: lightcoral' if v == 'ROJO' else 'background-color: lightgoldenrodyellow' if v == 'AMARILLO' else 'background-color: lightgreen' for v in x], subset=['ESTADO']))
+        def color_estado(col):
+            return [
+                'background-color: lightcoral; color: black;' if v == 'MANT. REQUERIDO'
+                else 'background-color: lightgoldenrodyellow; color: black;' if v == 'ALERTA PREVENTIVO'
+                else 'background-color: lightgreen; color: black;'
+                for v in col
+            ]
+
+        st.dataframe(
+            df_res[['CLIENTE', 'PIEZA', 'OP', 'TIPO', 'ULT_PREV', 'ULT_CORR', 'GOLPES', 'GOLPES_2026', 'ESTADO']]
+            .style.apply(color_estado, subset=['ESTADO'])
+        )
 
         col_desc1, col_desc2, col_desc3 = st.columns(3)
         fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
