@@ -17,7 +17,7 @@ MAQUINAS_ESTAMPADO = [
     "BAL-002", "BAL-003", "BAL-005", "BAL-006", "BAL-007", "BAL-008", "BAL-009", 
     "BAL-010", "BAL-011", "BAL-012", "BAL-013", "BAL-014", "BAL-015",
     "P-011", "P-012", "P-013", "P-014", "P-016", "P-017", "P-018", 
-    "P-015", "P-019", "P-020", "P-021", "P-022", "GOF01"
+    "P-015", "P-019", "P-020", "P-021", "P-022", "GOF01", "GOFRADORA"
 ]
 
 # ==========================================
@@ -235,12 +235,29 @@ def load_all_sources():
     try:
         conn = st.connection("wii_bi", type="sql")
         q = """
-        SELECT pr.Code as PIEZA, CAST(p.Date as DATE) as FECHA, c.Name as MAQUINA, SUM(p.Good + p.Rework) as GOLPES 
-        FROM PROD_D_01 p 
-        JOIN PRODUCT pr ON p.ProductId = pr.ProductId 
-        JOIN CELL c ON p.CellId = c.CellId
-        WHERE p.Date >= '2025-01-01' 
-        GROUP BY pr.Code, CAST(p.Date as DATE), c.Name
+        SELECT 
+            pr.Code as PIEZA, 
+            t.FECHA, 
+            c.Name as MAQUINA, 
+            SUM(t.GOLPES_TURNO) as GOLPES
+        FROM (
+            SELECT 
+                ProductId, 
+                CellId, 
+                TurnId,
+                CAST(Date AS DATE) as FECHA,
+                CASE 
+                    WHEN SUM(CASE WHEN ProductionOrderId IS NULL THEN COALESCE(Good, 0) + COALESCE(Rework, 0) + COALESCE(Scrap, 0) ELSE 0 END) > 0
+                    THEN SUM(CASE WHEN ProductionOrderId IS NULL THEN COALESCE(Good, 0) + COALESCE(Rework, 0) + COALESCE(Scrap, 0) ELSE 0 END)
+                    ELSE SUM(COALESCE(Good, 0) + COALESCE(Rework, 0) + COALESCE(Scrap, 0))
+                END as GOLPES_TURNO
+            FROM PROD_D_01
+            WHERE Date >= '2025-01-01'
+            GROUP BY ProductId, CellId, TurnId, CAST(Date AS DATE)
+        ) t
+        JOIN PRODUCT pr ON t.ProductId = pr.ProductId 
+        JOIN CELL c ON t.CellId = c.CellId
+        GROUP BY pr.Code, t.FECHA, c.Name
         """
         df_sql = conn.query(q, ttl=0)
         df_sql['MAQUINA'] = df_sql['MAQUINA'].astype(str).str.strip().str.upper()
