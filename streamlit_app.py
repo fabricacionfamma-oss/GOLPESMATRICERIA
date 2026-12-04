@@ -556,7 +556,7 @@ if not df_cat.empty:
             df_res = procesar_datos(df_cat, df_sql, df_forms)
             st.session_state['df_res'] = df_res
 
-    if 'df_res' in st.session_state and not st.session_state['df_res'].empty:
+    if 'df_res' in st.session_state and not st.session_state['df_res'].empty and 'GOLPES_2026' in st.session_state['df_res'].columns:
         df_res = st.session_state['df_res']
         
         rojos = len(df_res[df_res['COLOR']=='ROJO'])
@@ -655,6 +655,19 @@ if not df_cat.empty:
 
                 fecha_anterior = fecha_mant
 
+            # --- FILA ACTUAL: GOLPES ACUMULADOS DESDE EL ÚLTIMO MANTENIMIENTO ---
+            if not df_sql.empty:
+                golpes_actuales = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] > fecha_anterior)]['GOLPES'].sum()
+            else:
+                golpes_actuales = 0
+
+            historial_data.append({
+                "Exportar": True,
+                "Fecha de Mantenimiento": "Hoy (Actual)",
+                "Tipo de Mantenimiento": "En curso (Desde ult. mant.)",
+                "Golpes al momento (Desde mant. anterior)": f"{int(golpes_actuales):,}".replace(',', '.')
+            })
+
             df_hist_mostrar = pd.DataFrame(historial_data)
             
             st.write("📝 **Selecciona que registros quieres incluir en el PDF a exportar:**")
@@ -690,7 +703,3 @@ if not df_cat.empty:
                 )
             else:
                 st.warning("⚠️ Debes seleccionar al menos una fila para poder exportar el PDF.")
-                
-            if not df_sql.empty:
-                golpes_actuales = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] > fecha_anterior)]['GOLPES'].sum()
-                st.caption(f"**Golpes acumulados actualmente (desde el {fecha_anterior.strftime('%d/%m/%Y')}):** {int(golpes_actuales):,} golpes.")
