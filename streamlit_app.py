@@ -660,19 +660,6 @@ if not df_cat.empty:
 
                 fecha_anterior = fecha_mant
 
-            # --- FILA ACTUAL: GOLPES ACUMULADOS DESDE EL ÚLTIMO MANTENIMIENTO ---
-            if not df_sql.empty:
-                golpes_actuales = int(df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] > fecha_anterior)]['GOLPES'].sum())
-            else:
-                golpes_actuales = 0
-
-            historial_data.append({
-                "Exportar": True,
-                "Fecha de Mantenimiento": "Hoy (Actual)",
-                "Tipo de Mantenimiento": "En curso (Desde ult. mant.)",
-                "Golpes al momento (Desde mant. anterior)": f"{golpes_actuales:,}".replace(',', '.')
-            })
-
             df_hist_mostrar = pd.DataFrame(historial_data)
             
             st.write("📝 **Selecciona que registros quieres incluir en el PDF a exportar:**")
