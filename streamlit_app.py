@@ -625,73 +625,66 @@ if not df_cat.empty:
             df_hist_mant = df_hist_mant.sort_values('FECHA_DT')
             historial_data = []
             
-            es_primer_registro = True
             fecha_anterior = pd.to_datetime("2025-01-01") 
 
             for _, row in df_hist_mant.iterrows():
                 fecha_mant = row['FECHA_DT']
                 tipo_mant = row['TIPO_MANT']
 
-                if es_primer_registro:
+                if not df_sql.empty:
+                    df_golpes = df_sql[(df_sql['SQL_KEY'] == s_key) & 
+                                       (df_sql['FECHA'] >= fecha_anterior) & 
+                                       (df_sql['FECHA'] <= fecha_mant)]
+                    golpes_acumulados = int(df_golpes['GOLPES'].sum())
+                else:
+                    golpes_acumulados = 0
+
+                # Filtrar mantenimientos con 0 golpes
+                if golpes_acumulados > 0:
                     historial_data.append({
                         "Exportar": True,
                         "Fecha de Mantenimiento": fecha_mant.strftime('%d/%m/%Y'),
                         "Tipo de Mantenimiento": "🔧 Preventivo" if tipo_mant == "PREV" else "🛠️ Correctivo",
-                        "Golpes al momento (Desde mant. anterior)": "0 (Registro Inicial)"
+                        "Golpes al momento (Desde mant. anterior)": f"{golpes_acumulados:,}".replace(',', '.')
                     })
-                    es_primer_registro = False
-                else:
-                    if not df_sql.empty:
-                        df_golpes = df_sql[(df_sql['SQL_KEY'] == s_key) & 
-                                           (df_sql['FECHA'] > fecha_anterior) & 
-                                           (df_sql['FECHA'] <= fecha_mant)]
-                        golpes_acumulados = int(df_golpes['GOLPES'].sum())
-                    else:
-                        golpes_acumulados = 0
 
-                    # Filtrar mantenimientos intermedios con 0 golpes
-                    if golpes_acumulados > 0:
-                        historial_data.append({
-                            "Exportar": True,
-                            "Fecha de Mantenimiento": fecha_mant.strftime('%d/%m/%Y'),
-                            "Tipo de Mantenimiento": "🔧 Preventivo" if tipo_mant == "PREV" else "🛠️ Correctivo",
-                            "Golpes al momento (Desde mant. anterior)": f"{golpes_acumulados:,}".replace(',', '.')
-                        })
+                fecha_anterior = fecha_mant + timedelta(days=1)
 
-                fecha_anterior = fecha_mant
-
-            df_hist_mostrar = pd.DataFrame(historial_data)
-            
-            st.write("📝 **Selecciona que registros quieres incluir en el PDF a exportar:**")
-            
-            df_editado = st.data_editor(
-                df_hist_mostrar,
-                column_config={
-                    "Exportar": st.column_config.CheckboxColumn(
-                        "Exportar al PDF",
-                        help="Marca o desmarca para incluir esta fila en el documento PDF",
-                        default=True,
-                    )
-                },
-                disabled=["Fecha de Mantenimiento", "Tipo de Mantenimiento", "Golpes al momento (Desde mant. anterior)"],
-                hide_index=True,
-                use_container_width=True
-            )
-
-            df_a_exportar = df_editado[df_editado["Exportar"] == True].copy()
-            
-            if not df_a_exportar.empty:
-                pdf_hist_data = build_pdf_historial(matriz_seleccionada, df_a_exportar)
-                
-                nombre_seguro = "".join(c for c in s_key if c.isalnum() or c in ('-', '_')).strip()
-                fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
-                
-                st.download_button(
-                    label="📥 Exportar Historial Seleccionado a PDF",
-                    data=pdf_hist_data,
-                    file_name=f"Historial_{nombre_seguro}_{fecha_str}.pdf",
-                    mime="application/pdf",
-                    type="primary"
-                )
+            if not historial_data:
+                st.info("ℹ️ No se encontraron ciclos con golpes registrados para esta matriz desde 2025.")
             else:
-                st.warning("⚠️ Debes seleccionar al menos una fila para poder exportar el PDF.")
+                df_hist_mostrar = pd.DataFrame(historial_data)
+                
+                st.write("📝 **Selecciona que registros quieres incluir en el PDF a exportar:**")
+                
+                df_editado = st.data_editor(
+                    df_hist_mostrar,
+                    column_config={
+                        "Exportar": st.column_config.CheckboxColumn(
+                            "Exportar al PDF",
+                            help="Marca o desmarca para incluir esta fila en el documento PDF",
+                            default=True,
+                        )
+                    },
+                    disabled=["Fecha de Mantenimiento", "Tipo de Mantenimiento", "Golpes al momento (Desde mant. anterior)"],
+                    hide_index=True,
+                    use_container_width=True
+                )
+
+                df_a_exportar = df_editado[df_editado["Exportar"] == True].copy()
+                
+                if not df_a_exportar.empty:
+                    pdf_hist_data = build_pdf_historial(matriz_seleccionada, df_a_exportar)
+                    
+                    nombre_seguro = "".join(c for c in s_key if c.isalnum() or c in ('-', '_')).strip()
+                    fecha_str = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime('%d%m%Y')
+                    
+                    st.download_button(
+                        label="📥 Exportar Historial Seleccionado a PDF",
+                        data=pdf_hist_data,
+                        file_name=f"Historial_{nombre_seguro}_{fecha_str}.pdf",
+                        mime="application/pdf",
+                        type="primary"
+                    )
+                else:
+                    st.warning("⚠️ Debes seleccionar al menos una fila para poder exportar el PDF.")
