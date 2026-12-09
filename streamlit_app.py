@@ -533,7 +533,7 @@ def build_pdf_historial(matriz_nombre, df_hist):
         tipo_str = str(row['Tipo de Mantenimiento']).replace('🔧 ', '').replace('🛠️ ', '')
         pdf.cell(w_tipo, 7, tipo_str, 1, 0, 'C')
         
-        pdf.cell(w_golpes, 7, str(row['Golpes al momento (Desde mant. anterior)']), 1, 1, 'C')
+        pdf.cell(w_golpes, 7, str(row['Golpes al momento']), 1, 1, 'C')
 
     buf = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     pdf.output(buf.name)
