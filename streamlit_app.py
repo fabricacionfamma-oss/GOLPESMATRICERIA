@@ -633,31 +633,36 @@ if not df_cat.empty:
                 tipo_mant = row['TIPO_MANT']
 
                 if es_primer_registro:
-                    golpes_acumulados = 0
-                    texto_golpes = "0 (Registro Inicial)"
+                    historial_data.append({
+                        "Exportar": True,
+                        "Fecha de Mantenimiento": fecha_mant.strftime('%d/%m/%Y'),
+                        "Tipo de Mantenimiento": "🔧 Preventivo" if tipo_mant == "PREV" else "🛠️ Correctivo",
+                        "Golpes al momento (Desde mant. anterior)": "0 (Registro Inicial)"
+                    })
                     es_primer_registro = False
                 else:
                     if not df_sql.empty:
                         df_golpes = df_sql[(df_sql['SQL_KEY'] == s_key) & 
                                            (df_sql['FECHA'] > fecha_anterior) & 
                                            (df_sql['FECHA'] <= fecha_mant)]
-                        golpes_acumulados = df_golpes['GOLPES'].sum()
+                        golpes_acumulados = int(df_golpes['GOLPES'].sum())
                     else:
                         golpes_acumulados = 0
-                    texto_golpes = f"{int(golpes_acumulados):,}".replace(',', '.')
 
-                historial_data.append({
-                    "Exportar": True,
-                    "Fecha de Mantenimiento": fecha_mant.strftime('%d/%m/%Y'),
-                    "Tipo de Mantenimiento": "🔧 Preventivo" if tipo_mant == "PREV" else "🛠️ Correctivo",
-                    "Golpes al momento (Desde mant. anterior)": texto_golpes
-                })
+                    # Filtrar mantenimientos intermedios con 0 golpes
+                    if golpes_acumulados > 0:
+                        historial_data.append({
+                            "Exportar": True,
+                            "Fecha de Mantenimiento": fecha_mant.strftime('%d/%m/%Y'),
+                            "Tipo de Mantenimiento": "🔧 Preventivo" if tipo_mant == "PREV" else "🛠️ Correctivo",
+                            "Golpes al momento (Desde mant. anterior)": f"{golpes_acumulados:,}".replace(',', '.')
+                        })
 
                 fecha_anterior = fecha_mant
 
             # --- FILA ACTUAL: GOLPES ACUMULADOS DESDE EL ÚLTIMO MANTENIMIENTO ---
             if not df_sql.empty:
-                golpes_actuales = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] > fecha_anterior)]['GOLPES'].sum()
+                golpes_actuales = int(df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] > fecha_anterior)]['GOLPES'].sum())
             else:
                 golpes_actuales = 0
 
@@ -665,7 +670,7 @@ if not df_cat.empty:
                 "Exportar": True,
                 "Fecha de Mantenimiento": "Hoy (Actual)",
                 "Tipo de Mantenimiento": "En curso (Desde ult. mant.)",
-                "Golpes al momento (Desde mant. anterior)": f"{int(golpes_actuales):,}".replace(',', '.')
+                "Golpes al momento (Desde mant. anterior)": f"{golpes_actuales:,}".replace(',', '.')
             })
 
             df_hist_mostrar = pd.DataFrame(historial_data)
