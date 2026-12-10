@@ -324,6 +324,10 @@ def procesar_datos(df_cat, df_sql, df_forms):
         prod_anio = df_sql[(df_sql['SQL_KEY'] == s_key) & (df_sql['FECHA'] >= fecha_inicio_anio)] if not df_sql.empty else pd.DataFrame()
         g_anio = int(prod_anio['GOLPES'].sum()) if not prod_anio.empty else 0
 
+        # Filtrar matrices sin actividad (0 en GOLPES y 0 en GOLPES_2026)
+        if g_total == 0 and g_anio == 0:
+            continue
+
         color = "ROJO" if g_total >= limite else "AMARILLO" if g_total >= (limite * 0.8) else "VERDE"
         estado = "MANT. REQUERIDO" if color == "ROJO" else "ALERTA PREVENTIVO" if color == "AMARILLO" else "OK"
         
@@ -558,6 +562,9 @@ if not df_cat.empty:
 
     if 'df_res' in st.session_state and not st.session_state['df_res'].empty and 'GOLPES_2026' in st.session_state['df_res'].columns:
         df_res = st.session_state['df_res']
+        
+        # Asegurar filtro visual también si quedó algo en sesión
+        df_res = df_res[~((df_res['GOLPES'] == 0) & (df_res['GOLPES_2026'] == 0))]
         
         rojos = len(df_res[df_res['COLOR']=='ROJO'])
         amarillos = len(df_res[df_res['COLOR']=='AMARILLO'])
